@@ -20,7 +20,7 @@ type Tab = "list" | "art" | "stats";
 type SortKey = "name" | "cost" | "type";
 type GroupKey = "none" | "type" | "domain" | "cost";
 const MOVABLE: Section[] = ["main", "sideboard", "maybe"];
-const SECTION_ORDER_UI: Section[] = ["legend", "champion", "main", "battlefield", "sideboard", "rune", "maybe"];
+const SECTION_COLUMNS: Section[][] = [["legend", "main", "maybe"], ["champion", "battlefield", "sideboard", "rune"]];
 const key = (entries: DeckEntry[]) => JSON.stringify(entries.map((e) => [e.section, e.cardId, e.quantity]));
 
 export function DeckBuilder({ name, index, initialEntries, shareToken, readOnly, api, onBack }: {
@@ -191,8 +191,8 @@ function ListTab({ entries, index, validation, readOnly, onChange, onMove, onArt
       <label>Sort<select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}><option value="name">Name</option><option value="cost">Cost</option><option value="type">Type</option></select></label>
       <label>Group<select value={group} onChange={(e) => setGroup(e.target.value as GroupKey)}><option value="none">None</option><option value="type">Type</option><option value="domain">Domain</option><option value="cost">Cost</option></select></label>
     </div>
-    <div className="section-grid">
-      {SECTION_ORDER_UI.map((section) => {
+    <div className="section-grid">{SECTION_COLUMNS.map((column) => <div className="section-column" key={column[0]}>
+      {column.map((section) => {
         const status = validation.sections[section];
         const rows = entries.filter((e) => e.section === section).map((e) => ({ entry: e, card: index.byId.get(e.cardId) })).filter((r): r is { entry: DeckEntry; card: CatalogCard } => Boolean(r.card)).sort((a, b) => compare(a.card, b.card));
         const groups = new Map<string, typeof rows>();
@@ -200,6 +200,7 @@ function ListTab({ entries, index, validation, readOnly, onChange, onMove, onArt
         return <section key={section} className={`deck-block block-${section}`}>
           <header><h3>{SECTION_TITLES[section]}</h3><span className={status.ok ? "counter" : "counter bad"}>{status.max == null ? status.count : `${status.count}/${status.max}`}</span></header>
           {section === "maybe" && <p className="block-note">Not part of the deck: ignored by validation and stats.</p>}
+          {rows.length > 0 && <div className="deck-card deck-card-head" aria-hidden="true"><span /><span /><span title="Energy">E</span><span title="Power">P</span><span title="Might">M</span><span /></div>}
           {rows.length === 0 ? <p className="block-empty">No cards.</p> : [...groups.entries()].map(([label, items]) => <div key={label || "all"}>
             {label && <div className="group-label">{label} · {items.reduce((s, r) => s + r.entry.quantity, 0)}</div>}
             {items.map(({ entry, card }) => <div className={sectionAccepts(card, section) ? "deck-card" : "deck-card invalid"} key={card.id}>
@@ -223,7 +224,7 @@ function ListTab({ entries, index, validation, readOnly, onChange, onMove, onArt
           </div>)}
         </section>;
       })}
-    </div>
+    </div>)}</div>
   </div>;
 }
 

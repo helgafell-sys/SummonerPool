@@ -367,7 +367,8 @@ tbody tr:last-child td { border: 0; }
 .issues-box div { display: flex; align-items: center; gap: 7px; }
 .section-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .deck-block { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-.block-main { grid-row: span 3; }
+.section-column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.deck-card-head { border-bottom: 0; padding: 0; color: #7f828a; font: 9px "DM Mono", monospace; text-align: center; }
 .deck-block header { display: flex; justify-content: space-between; align-items: center; padding: 2px 0 8px; border-bottom: 1px solid #2a2c31; margin-bottom: 4px; }
 .deck-block h3 { margin: 0; font: 600 14px "Space Grotesk", sans-serif; }
 .counter { font: 11px "DM Mono", monospace; color: #b9e777; background: #29301f; border-radius: 4px; padding: 3px 7px; }
@@ -455,10 +456,45 @@ tbody tr:last-child td { border: 0; }
 .deck-valid-pill { margin-left: 8px; vertical-align: middle; }
 @media (max-width: 980px) {
   .section-grid, .chart-columns { grid-template-columns: 1fr; }
-  .block-main { grid-row: auto; }
   .builder-bar { position: static; }
 }
 @media (max-width: 560px) {
   .deck-card { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
-  .deck-card .cost-cell, .deck-card .move-select { display: none; }
+  .deck-card .cost-cell, .deck-card .move-select, .deck-card-head { display: none; }
+}
+
+/* Want list */
+.want-filters { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.want-filters select { color: #c6c8cb; background: #1b1c20; border: 1px solid #303238; border-radius: 5px; padding: 8px 9px; font-size: 11px; }
+.chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 7px; }
+.chip-label { color: #8c8f95; font: 10px "DM Mono", monospace; min-width: 52px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #34363c; background: #1b1c20; color: #b3b5b8; border-radius: 14px; padding: 4px 10px; font-size: 11px; }
+.chip:hover { border-color: #5a5d63; }
+.chip.on { border-color: #758c4e; background: #29301f; color: var(--green); }
+.want-group { margin-top: 12px; overflow: hidden; }
+.want-group-head { width: 100%; display: flex; align-items: center; gap: 10px; background: #1b1c20; color: var(--text); border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; text-align: left; font-size: 13px; }
+.want-group-head code { color: #9a9da3; font-size: 10px; }
+.want-group-head span { margin-left: auto; color: #9a9da3; font-size: 11px; }
+.want-row { display: grid; grid-template-columns: 30px minmax(160px, 1fr) minmax(220px, 1.3fr) 40px; gap: 12px; align-items: center; padding: 9px 16px; border-bottom: 1px solid #25272b; }
+.want-row:last-child { border-bottom: 0; }
+.want-row.owned { background: linear-gradient(90deg, #232a1b, transparent 60%); }
+.want-card { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.want-card strong { font-size: 12px; }
+.want-card > span { color: #8d9097; font-size: 10px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.owned-note { color: #b9e777 !important; }
+.wanters { display: flex; flex-direction: column; gap: 4px; }
+.wanter { display: flex; align-items: center; gap: 8px; font-size: 11px; min-height: 26px; }
+.wanter.mine .wanter-name { color: var(--green); }
+.wanter-qty { font: 11px "DM Mono", monospace; color: #d5d7da; }
+.wanter-note { color: #8d9097; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.wanter-actions { margin-left: auto; display: inline-flex; }
+.wanter-actions .icon-button { width: 26px; height: 26px; }
+.wanter.editing input { background: #121316; color: var(--text); border: 1px solid #36383e; border-radius: 4px; padding: 4px 6px; font-size: 11px; }
+.wanter.editing input[type=number] { width: 54px; }
+.want-total { font: 600 14px "Space Grotesk", sans-serif; text-align: right; }
+.note-input input { width: 190px; }
+@media (max-width: 760px) {
+  .want-row { grid-template-columns: 30px minmax(0, 1fr) 30px; }
+  .wanters { grid-column: 2 / -1; }
+  .note-input input { width: 100%; }
 }

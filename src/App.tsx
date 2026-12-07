@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ArrowRightLeft, Boxes, Check, ChevronDown, CircleAlert, Clock3, Copy, LayoutDashboard, ListPlus, LogOut, Plus, Search, Settings, Shield, Users, X } from "lucide-react";
+import { Link, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRightLeft, Boxes, Check, ChevronDown, CircleAlert, Clock3, Copy, Heart, LayoutDashboard, ListPlus, LogOut, Plus, Search, Settings, Shield, Users, X } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import { hasSupabaseConfig, supabase } from "./lib/supabase";
 import { searchCards, toCardSnapshot, type RiftCard } from "./lib/cards";
@@ -9,6 +9,7 @@ import { passwordProblems, PASSWORD_MIN_LENGTH } from "./lib/passwordPolicy";
 import { BulkImportModal } from "./components/BulkImportModal";
 import { useCatalog } from "./lib/catalogStore";
 import { DeckBuilder } from "./components/deck/DeckBuilder";
+import { WantList } from "./components/WantList";
 import { SharedDeckPage } from "./components/deck/SharedDeckPage";
 import type { DeckEntry, Section } from "./lib/deckList";
 import type { DeckValidation } from "./lib/deckRules";
@@ -53,7 +54,11 @@ function PoolApp() {
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [audit, setAudit] = useState<Audit[]>([]);
-  const [tab, setTab] = useState("inventory");
+  // The current tab (and, on the want list, the pool and filters) live in the
+  // URL query so views can be bookmarked and shared: #/?tab=wants&pool=…&type=Unit
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab") ?? "inventory";
+  const setTab = (next: string) => { setNotice(""); setSearchParams(next === "inventory" ? {} : next === "wants" && pool ? { tab: next, pool: pool.id } : { tab: next }); };
   const [filter, setFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
   const [holderFilter, setHolderFilter] = useState("");
@@ -106,7 +111,8 @@ function PoolApp() {
       return { id: details.id, name: details.name, role: row.role as Pool["role"] };
     });
     setPools(available);
-    setPool((current) => available.find((item) => item.id === current?.id) ?? available[0] ?? null);
+    const linked = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("pool");
+    setPool((current) => available.find((item) => item.id === current?.id) ?? available.find((item) => item.id === linked) ?? available[0] ?? null);
   }, [session]);
 
   const refresh = useCallback(async () => {
@@ -193,7 +199,7 @@ function PoolApp() {
       <header className="topbar">
         <Link to="/" className="brand"><span className="brand-mark">R</span><span>RIFTBOUND<span className="brand-sub">SHARED POOL</span></span></Link>
         <div className="top-actions">
-          {pools.length > 0 && <label className="pool-select"><span className="sr-only">Select pool</span><select value={pool?.id ?? ""} onChange={(e) => setPool(pools.find((p) => p.id === e.target.value) ?? null)}>{pools.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select><ChevronDown size={14} /></label>}
+          {pools.length > 0 && <label className="pool-select"><span className="sr-only">Select pool</span><select value={pool?.id ?? ""} onChange={(e) => { const next = pools.find((p) => p.id === e.target.value) ?? null; setPool(next); setOpenDeckId(null); if (tab === "wants" && next) setSearchParams({ tab: "wants", pool: next.id }); }}>{pools.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select><ChevronDown size={14} /></label>}
           <span className="user-chip">{session.user.email}</span>
           <button className="icon-button" title="Sign out" onClick={() => void supabase?.auth.signOut()}><LogOut size={17} /></button>
         </div>
@@ -203,6 +209,7 @@ function PoolApp() {
           <div className="side-label">WORKSPACE</div>
           <button className={tab === "inventory" ? "nav-item active" : "nav-item"} onClick={() => setTab("inventory")}><Boxes size={17} />Inventory<span className="nav-count">{copies.length}</span></button>
           <button className={tab === "decks" ? "nav-item active" : "nav-item"} onClick={() => { setTab("decks"); setOpenDeckId(null); }}><LayoutDashboard size={17} />Decks</button>
+          <button className={tab === "wants" ? "nav-item active" : "nav-item"} onClick={() => setTab("wants")}><Heart size={17} />Want List</button>
           <button className={tab === "loans" ? "nav-item active" : "nav-item"} onClick={() => setTab("loans")}><ArrowRightLeft size={17} />Loans</button>
           <button className={tab === "activity" ? "nav-item active" : "nav-item"} onClick={() => setTab("activity")}><Clock3 size={17} />Activity</button>
           <div className="side-label side-label-spaced">POOL</div>
@@ -306,6 +313,7 @@ function PoolApp() {
                 {decks.some((d) => d.status === "archived") && <div className="archived-note">{decks.filter((d) => d.status === "archived").length} archived deck(s) are retained in pool history.</div>}
                 <AllocationPanel poolId={pool.id} decks={activeDecks} requests={requests} copies={copies.filter((c) => !c.deck_id)} onAllocate={(deckId, copyId) => withBusy(async () => { await rpc("allocate_copy", { p_copy_id: copyId, p_deck_id: deckId }); await refresh(); })} allocation={allocation} setAllocation={setAllocation} />
               </section>}
+              {tab === "wants" && <WantList key={pool.id} poolId={pool.id} members={members} currentUserId={currentUserId} copies={copies} index={catalog.index} catalogError={catalog.error} />}
               {tab === "loans" && <section><PageHeader kicker="PHYSICAL POSSESSION" title="Loan handovers" text="A request does not move a card. The receiving member confirms each handover; the owner confirms each return." />
                 {loans.length === 0 ? <EmptyNotice icon={<ArrowRightLeft size={25} />} title="No handovers yet" detail="Loan requests and their confirmed returns will appear here." /> : <div className="panel table-panel"><table><thead><tr><th>CARD</th><th>FROM</th><th>TO</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{loans.map((loan) => <tr key={loan.id}><td>{loan.card_name ?? "Physical copy"}</td><td>{memberName(loan.status === "return_pending" ? loan.return_from ?? loan.from_holder : loan.from_holder)}</td><td>{memberName(loan.status === "return_pending" ? loan.return_to ?? loan.to_holder : loan.to_holder)}</td><td><Status value={loan.status} /></td><td>{loan.status === "pending" && loan.to_holder === currentUserId ? <button className="text-action" onClick={() => void withBusy(async () => { await rpc("confirm_loan_handover", { p_loan_id: loan.id }); await refresh(); })}>Confirm handover</button> : loan.status === "accepted" && loan.to_holder === currentUserId ? <button className="text-action" onClick={() => void withBusy(async () => { await rpc("request_loan_return", { p_loan_id: loan.id }); await refresh(); })}>Request return</button> : loan.status === "return_pending" && loan.return_to === currentUserId ? <button className="text-action" onClick={() => void withBusy(async () => { await rpc("confirm_loan_return", { p_loan_id: loan.id }); await refresh(); })}>Confirm return</button> : "—"}</td></tr>)}</tbody></table></div>}
               </section>}

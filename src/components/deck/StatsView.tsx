@@ -53,7 +53,7 @@ export function StatsView({ entries, index }: { entries: DeckEntry[]; index: Car
 
 function CurveChart({ curve }: { curve: ReturnType<typeof computeDeckStats>["curve"] }) {
   const max = Math.max(1, ...curve.map((bucket) => bucket.total));
-  const width = 640, height = 220, pad = 26, slot = (width - pad) / curve.length, barWidth = Math.min(38, slot * 0.66);
+  const width = 900, height = 260, pad = 26, slot = (width - pad) / curve.length, barWidth = Math.min(38, slot * 0.66);
   const scale = (value: number) => (value / max) * (height - 2 * pad);
   return <svg className="chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Energy curve by card type">
     {[0.25, 0.5, 0.75, 1].map((f) => <line key={f} x1={pad} x2={width} y1={height - pad - f * (height - 2 * pad)} y2={height - pad - f * (height - 2 * pad)} className="grid-line" />)}
