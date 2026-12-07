@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ArrowRightLeft, Boxes, Check, ChevronDown, CircleAlert, Clock3, Copy, LayoutDashboard, LogOut, Plus, Search, Settings, Shield, Users, X } from "lucide-react";
+import { ArrowRightLeft, Boxes, Check, ChevronDown, CircleAlert, Clock3, Copy, LayoutDashboard, ListPlus, LogOut, Plus, Search, Settings, Shield, Users, X } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import { hasSupabaseConfig, supabase } from "./lib/supabase";
 import { searchCards, toCardSnapshot, type RiftCard } from "./lib/cards";
 import { AuthFrame, ForgotPasswordPage, GoogleButton, Notice, ResetPasswordPage } from "./components/auth/AuthPages";
 import { passwordProblems, PASSWORD_MIN_LENGTH } from "./lib/passwordPolicy";
+import { BulkImportModal } from "./components/BulkImportModal";
+import { useCatalog } from "./lib/catalogStore";
 
 type Pool = { id: string; name: string; role: "admin" | "member" };
 type Member = { user_id: string; role: string; display_name: string; email: string };
@@ -63,6 +65,9 @@ function PoolApp() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteId, setInviteId] = useState("");
   const [allocation, setAllocation] = useState({ deck: "", card: "", copy: "" });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const catalog = useCatalog();
 
   useEffect(() => {
     if (!supabase) {
@@ -201,6 +206,7 @@ function PoolApp() {
 
         <main className="main-content">
           {error && <div className="alert error"><CircleAlert size={18} /><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss"><X size={16} /></button></div>}
+          {notice && <div className="alert success"><Check size={18} /><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={16} /></button></div>}
           {busy && <div className="busy-line"><span className="spinner small" /> Syncing with Supabase</div>}
           {!pool ? <EmptyPools
             pools={pools} newPoolName={newPoolName} setNewPoolName={setNewPoolName}
@@ -227,7 +233,7 @@ function PoolApp() {
                   <Stat label="MEMBERS" value={members.length} />
                 </div>
                 <div className="panel add-panel">
-                  <div className="panel-heading"><div><span className="eyebrow">ADD TO POOL</span><h2>Register cards</h2></div><span className="icon-badge"><Plus size={18} /></span></div>
+                  <div className="panel-heading"><div><span className="eyebrow">ADD TO POOL</span><h2>Register cards</h2></div><div className="heading-actions"><button className="button secondary" onClick={() => setBulkOpen(true)}><ListPlus size={15} /> Bulk add</button><span className="icon-badge"><Plus size={18} /></span></div></div>
                   <label className="search-box"><Search size={17} /><input value={cardSearch} onChange={(e) => { setCardSearch(e.target.value); setSelectedCard(null); }} placeholder="Search card name in Riftcodex…" /><kbd>↵</kbd></label>
                   {cardResults.length > 0 && !selectedCard && <div className="card-results">{cardResults.slice(0, 7).map((card) => <button key={card.id} onClick={() => { setSelectedCard(card); setCardSearch(card.name); setCardResults([]); }}><span>{card.name}</span><small>{card.set?.label ?? card.set?.set_id} · {card.classification?.rarity}</small></button>)}</div>}
                   {selectedCard && <div className="register-row">
@@ -252,6 +258,18 @@ function PoolApp() {
                 </div>
                 {filteredCopies.length === 0 ? <div className="empty-state"><Boxes size={27} /><strong>No copies match</strong><span>Add cards above or adjust your filters.</span></div> : <div className="inventory-list">{filteredCopies.map((copy) => <CopyCard key={copy.id} copy={copy} owner={memberName(copy.owner_id)} holder={memberName(copy.holder_id)} deck={deckName(copy.deck_id)} members={members} decks={activeDecks} currentUserId={currentUserId} onTransfer={(newOwner) => void withBusy(async () => { await rpc("transfer_copy_ownership", { p_copy_id: copy.id, p_new_owner_id: newOwner }); await refresh(); })} onRequestLoan={(userId) => void withBusy(async () => { await rpc("request_loan_handover", { p_copy_id: copy.id, p_to_holder: userId }); await refresh(); })} onAllocate={(deckId) => void withBusy(async () => { await rpc("allocate_copy", { p_copy_id: copy.id, p_deck_id: deckId }); await refresh(); })} onDeallocate={() => void withBusy(async () => { await rpc("deallocate_copy", { p_copy_id: copy.id }); await refresh(); })} />)}</div>}
               </section>}
+              {bulkOpen && <BulkImportModal title="Bulk add cards" index={catalog.index} catalogError={catalog.error}
+                intro="Paste a list (one card per line: quantity, name and an optional [SET-NNN] code) or upload a .txt file. Each copy is registered as owned and held by you."
+                modes={[{ value: "add", label: "Add to my existing copies", hint: "3 Cloud Drake registers three more copies." }, { value: "replace", label: "Replace my quantities", hint: "You end up owning exactly the listed number of each card. Only free copies (with you, not in a deck, never lent) are removed." }]}
+                onClose={() => setBulkOpen(false)}
+                onConfirm={async (entries, mode) => {
+                  if (!supabase) return;
+                  const { data, error: e } = await supabase.rpc("bulk_add_card_copies", { p_pool_id: pool.id, p_entries: entries.map((entry) => ({ card_id: entry.card.id, quantity: entry.quantity })), p_mode: mode });
+                  if (e) throw e;
+                  const counts = data as { added: number; removed: number };
+                  setNotice(`Bulk import saved: ${counts.added} copies added${counts.removed ? `, ${counts.removed} removed` : ""}.`);
+                  await refresh();
+                }} />}
               {tab === "decks" && <section>
                 <PageHeader kicker="DECK WORKSPACE" title="Plan with the pool" text="Requests describe what a deck needs; allocations reserve specific physical copies. No format rules are assumed." />
                 <div className="panel new-deck-row"><input value={newDeckName} onChange={(e) => setNewDeckName(e.target.value)} placeholder="Name your deck" /><button className="button primary" disabled={!newDeckName.trim() || busy} onClick={() => void withBusy(async () => { await rpc("create_deck", { p_pool_id: pool.id, p_name: newDeckName.trim() }); setNewDeckName(""); await refresh(); })}><Plus size={16} /> Create deck</button></div>
@@ -387,6 +405,6 @@ function EmptyNotice({ icon, title, detail }: { icon: ReactNode; title: string; 
 }
 
 function activityLabel(event: string) {
-  const labels: Record<string, string> = { copy_added: "Cards registered", ownership_transferred: "Ownership transferred", holder_changed: "Physical possession changed", deck_allocated: "Copy allocated to a deck", deck_deallocated: "Copy removed from a deck", loan_handover_requested: "Loan handover requested", loan_accepted: "Loan handover confirmed", loan_return_pending: "Return confirmation requested", loan_returned: "Loan return confirmed" };
+  const labels: Record<string, string> = { copy_added: "Cards registered", copy_removed: "Copy removed by bulk replace", ownership_transferred: "Ownership transferred", holder_changed: "Physical possession changed", deck_allocated: "Copy allocated to a deck", deck_deallocated: "Copy removed from a deck", loan_handover_requested: "Loan handover requested", loan_accepted: "Loan handover confirmed", loan_return_pending: "Return confirmation requested", loan_returned: "Loan return confirmed" };
   return labels[event] ?? "Pool activity";
 }

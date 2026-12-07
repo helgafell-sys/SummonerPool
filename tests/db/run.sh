@@ -12,7 +12,7 @@ psql -q -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "drop database if exists $DB" -c "c
 run() { psql -q -X -v ON_ERROR_STOP=1 -d "$DB" "$@"; }
 run -f tests/db/supabase_stub.sql
 for f in supabase/migrations/*.sql; do echo "migrate: $f"; run -f "$f"; done
-for f in tests/db/*.test.sql; do echo "test: $f"; run -f "$f"; done
+for f in tests/db/*.test.sql; do echo "test: $f"; run -o /dev/null -f "$f"; done
 rollbacks=(supabase/rollbacks/*.down.sql)
 for ((i=${#rollbacks[@]}-1; i>=0; i--)); do f="${rollbacks[$i]}"; echo "rollback: $f"; run -f "$f"; done
 # Re-apply after rollback: the forward migrations must still work.
