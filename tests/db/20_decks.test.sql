@@ -101,6 +101,17 @@ begin
   perform public.save_deck_list(v_deck, pg_temp.deck(replace(pg_temp.jayce(), 'sideboard|2|Sabotage;', '')));
   if (select count(*) from public.copies where deck_id = v_deck and card_name = 'Sabotage') <> 1 then raise exception 'surplus copies not released'; end if;
 
+  -- Computed/issued columns cannot be written directly through the API.
+  begin
+    update public.decks set share_token = gen_random_uuid() where id = v_deck;
+    raise exception 'share_token written directly';
+  exception when others then if sqlerrm <> 'Deck validation and sharing are managed by the server' then raise; end if; end;
+  begin
+    update public.decks set is_valid = not is_valid where id = v_deck;
+    raise exception 'is_valid written directly';
+  exception when others then if sqlerrm <> 'Deck validation and sharing are managed by the server' then raise; end if; end;
+  update public.decks set name = 'Jayce' where id = v_deck;
+
   -- Sharing.
   v_token := public.set_deck_sharing(v_deck, true);
   if v_token is null or public.set_deck_sharing(v_deck, true) <> v_token then raise exception 'share token not stable'; end if;

@@ -15,6 +15,29 @@ alter table public.decks
   add column share_token uuid unique,
   add column updated_at timestamptz not null default now();
 
+-- is_valid, validation and share_token are computed or issued by the
+-- functions below (which run as the table owner). Direct writes through the
+-- API, allowed for other columns by decks_update_member, cannot set them.
+create or replace function public.protect_deck_server_columns()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if tg_op = 'INSERT' then
+      new.is_valid := false; new.validation := '{}'::jsonb; new.share_token := null;
+    elsif new.is_valid is distinct from old.is_valid or new.validation is distinct from old.validation
+       or new.share_token is distinct from old.share_token then
+      raise exception 'Deck validation and sharing are managed by the server';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+create trigger decks_protect_server_columns before insert or update on public.decks
+for each row execute function public.protect_deck_server_columns();
+
 -- ---------------------------------------------------------------------------
 -- Validation. Mirrors src/lib/deckRules.ts (same codes, messages and order).
 create or replace function public.validate_deck_entries(p_entries jsonb)
@@ -316,6 +339,7 @@ do $$ declare v_id uuid; begin
   for v_id in select id from public.decks loop perform public.refresh_deck_validation(v_id); end loop;
 end $$;
 
+revoke all on function public.protect_deck_server_columns() from public, anon, authenticated;
 revoke all on function public.validate_deck_entries(jsonb) from public, anon;
 revoke all on function public.deck_entries(uuid) from public, anon, authenticated;
 revoke all on function public.refresh_deck_validation(uuid) from public, anon, authenticated;

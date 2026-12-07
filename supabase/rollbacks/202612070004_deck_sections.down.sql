@@ -17,6 +17,8 @@ delete from public.deck_requests r using (
   select deck_id, card_id, min(id::text)::uuid as keep_id from public.deck_requests group by deck_id, card_id having count(*) > 1
 ) m where r.deck_id = m.deck_id and r.card_id = m.card_id and r.id <> m.keep_id;
 
+drop trigger if exists decks_protect_server_columns on public.decks;
+drop function if exists public.protect_deck_server_columns();
 drop function if exists public.get_shared_deck(uuid);
 drop function if exists public.set_deck_sharing(uuid, boolean);
 drop function if exists public.rename_deck(uuid, text);
