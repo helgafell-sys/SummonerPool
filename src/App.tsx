@@ -8,6 +8,10 @@ import { AuthFrame, ForgotPasswordPage, GoogleButton, Notice, ResetPasswordPage 
 import { passwordProblems, PASSWORD_MIN_LENGTH } from "./lib/passwordPolicy";
 import { BulkImportModal } from "./components/BulkImportModal";
 import { useCatalog } from "./lib/catalogStore";
+import { DeckBuilder } from "./components/deck/DeckBuilder";
+import { SharedDeckPage } from "./components/deck/SharedDeckPage";
+import type { DeckEntry, Section } from "./lib/deckList";
+import type { DeckValidation } from "./lib/deckRules";
 
 type Pool = { id: string; name: string; role: "admin" | "member" };
 type Member = { user_id: string; role: string; display_name: string; email: string };
@@ -16,7 +20,7 @@ type CopyRow = {
   image_url: string; collector_number: number | null; rarity: string;
   owner_id: string; holder_id: string; deck_id: string | null;
 };
-type Deck = { id: string; name: string; status: "active" | "archived" };
+type Deck = { id: string; name: string; status: "active" | "archived"; is_valid: boolean; share_token: string | null };
 type RequestRow = { id: string; deck_id: string; card_id: string; card_name: string; quantity: number; section: string };
 type Loan = { id: string; copy_id: string; status: string; from_holder: string; to_holder: string; return_from: string | null; return_to: string | null; card_name?: string };
 type Audit = { id: string; event_type: string; created_at: string; copy_id: string; details: Record<string, string> };
@@ -30,6 +34,7 @@ export default function App() {
   return <Routes>
     <Route path="/forgot-password" element={<ForgotPasswordPage />} />
     <Route path="/reset-password" element={<ResetPasswordPage />} />
+    <Route path="/shared/:token" element={<SharedDeckPage />} />
     <Route path="*" element={<PoolApp />} />
   </Routes>;
 }
@@ -66,6 +71,7 @@ function PoolApp() {
   const [inviteId, setInviteId] = useState("");
   const [allocation, setAllocation] = useState({ deck: "", card: "", copy: "" });
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [openDeckId, setOpenDeckId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const catalog = useCatalog();
 
@@ -108,7 +114,7 @@ function PoolApp() {
     const results = await Promise.all([
       supabase.from("pool_members").select("user_id,role,profiles(display_name,email)").eq("pool_id", pool.id),
       supabase.from("copies").select("*").eq("pool_id", pool.id).order("created_at", { ascending: false }),
-      supabase.from("decks").select("id,name,status").eq("pool_id", pool.id).order("created_at", { ascending: false }),
+      supabase.from("decks").select("id,name,status,is_valid,share_token").eq("pool_id", pool.id).order("created_at", { ascending: false }),
       supabase.from("deck_requests").select("id,deck_id,card_id,card_name,quantity,section").eq("pool_id", pool.id),
       supabase.from("loan_requests").select("id,copy_id,status,from_holder,to_holder,return_from,return_to,copies(card_name)").eq("pool_id", pool.id).order("created_at", { ascending: false }),
       supabase.from("audit_log").select("id,event_type,created_at,copy_id,details").eq("pool_id", pool.id).order("created_at", { ascending: false }).limit(100),
@@ -196,7 +202,7 @@ function PoolApp() {
         <aside className="sidebar">
           <div className="side-label">WORKSPACE</div>
           <button className={tab === "inventory" ? "nav-item active" : "nav-item"} onClick={() => setTab("inventory")}><Boxes size={17} />Inventory<span className="nav-count">{copies.length}</span></button>
-          <button className={tab === "decks" ? "nav-item active" : "nav-item"} onClick={() => setTab("decks")}><LayoutDashboard size={17} />Decks</button>
+          <button className={tab === "decks" ? "nav-item active" : "nav-item"} onClick={() => { setTab("decks"); setOpenDeckId(null); }}><LayoutDashboard size={17} />Decks</button>
           <button className={tab === "loans" ? "nav-item active" : "nav-item"} onClick={() => setTab("loans")}><ArrowRightLeft size={17} />Loans</button>
           <button className={tab === "activity" ? "nav-item active" : "nav-item"} onClick={() => setTab("activity")}><Clock3 size={17} />Activity</button>
           <div className="side-label side-label-spaced">POOL</div>
@@ -270,10 +276,33 @@ function PoolApp() {
                   setNotice(`Bulk import saved: ${counts.added} copies added${counts.removed ? `, ${counts.removed} removed` : ""}.`);
                   await refresh();
                 }} />}
-              {tab === "decks" && <section>
-                <PageHeader kicker="DECK WORKSPACE" title="Plan with the pool" text="Requests describe what a deck needs; allocations reserve specific physical copies. No format rules are assumed." />
+              {tab === "decks" && openDeckId && (() => {
+                const deck = decks.find((item) => item.id === openDeckId);
+                if (!deck) return null;
+                if (!catalog.index) return <div className={catalog.error ? "alert error" : "busy-line"}>{catalog.error || "Loading card catalog…"}</div>;
+                const initial: DeckEntry[] = requests.filter((r) => r.deck_id === deck.id).map((r) => ({ cardId: r.card_id, quantity: r.quantity, section: r.section as Section }));
+                return <DeckBuilder key={deck.id} name={deck.name} index={catalog.index} initialEntries={initial} shareToken={deck.share_token} onBack={() => setOpenDeckId(null)} api={{
+                  save: async (list) => {
+                    if (!supabase) throw new Error("Supabase is not configured.");
+                    const { data, error: e } = await supabase.rpc("save_deck_list", { p_deck_id: deck.id, p_entries: list.map((entry) => ({ card_id: entry.cardId, quantity: entry.quantity, section: entry.section })) });
+                    if (e) throw e;
+                    await refresh();
+                    return data as DeckValidation;
+                  },
+                  rename: async (name) => { await rpc("rename_deck", { p_deck_id: deck.id, p_name: name }); await refresh(); },
+                  setSharing: async (enabled) => {
+                    if (!supabase) throw new Error("Supabase is not configured.");
+                    const { data, error: e } = await supabase.rpc("set_deck_sharing", { p_deck_id: deck.id, p_enabled: enabled });
+                    if (e) throw e;
+                    await refresh();
+                    return (data as string | null) ?? null;
+                  },
+                }} />;
+              })()}
+              {tab === "decks" && !openDeckId && <section>
+                <PageHeader kicker="DECK WORKSPACE" title="Plan with the pool" text="Build decks with the Riftbound construction rules in the deck builder; allocations then reserve specific physical copies from the pool." />
                 <div className="panel new-deck-row"><input value={newDeckName} onChange={(e) => setNewDeckName(e.target.value)} placeholder="Name your deck" /><button className="button primary" disabled={!newDeckName.trim() || busy} onClick={() => void withBusy(async () => { await rpc("create_deck", { p_pool_id: pool.id, p_name: newDeckName.trim() }); setNewDeckName(""); await refresh(); })}><Plus size={16} /> Create deck</button></div>
-                {activeDecks.map((deck) => <DeckPanel key={deck.id} deck={deck} requests={requests.filter((r) => r.deck_id === deck.id)} copies={copies} onRequest={(card) => withBusy(async () => { if (!supabase) return; const snap = toCardSnapshot(card); const existing = requests.find((r) => r.deck_id === deck.id && r.card_id === snap.card_id && r.section === "main"); const { error: e } = await supabase.from("deck_requests").upsert({ pool_id: pool.id, deck_id: deck.id, card_id: snap.card_id, card_name: snap.name, section: "main", quantity: Math.min(200, (existing?.quantity ?? 0) + 1) }, { onConflict: "deck_id,card_id,section" }); if (e) throw e; await refresh(); })} onQuantityChange={(request, quantity) => withBusy(async () => { if (!supabase || quantity < 1 || quantity > 200) return; const { error: e } = await supabase.from("deck_requests").update({ quantity }).eq("id", request.id); if (e) throw e; await refresh(); })} cardSearch={cardSearch} setCardSearch={setCardSearch} results={cardResults} cardSearchLoading={cardSearchLoading} searchTarget={requestSearchDeck} setSearchTarget={setRequestSearchDeck} onArchive={() => void withBusy(async () => { if (!supabase) return; const { error: e } = await supabase.from("decks").update({ status: "archived" }).eq("id", deck.id); if (e) throw e; await refresh(); })} />)}
+                {activeDecks.map((deck) => <DeckPanel key={deck.id} deck={deck} onOpen={() => setOpenDeckId(deck.id)} requests={requests.filter((r) => r.deck_id === deck.id)} copies={copies} onRequest={(card) => withBusy(async () => { if (!supabase) return; const snap = toCardSnapshot(card); const existing = requests.find((r) => r.deck_id === deck.id && r.card_id === snap.card_id && r.section === "main"); const { error: e } = await supabase.from("deck_requests").upsert({ pool_id: pool.id, deck_id: deck.id, card_id: snap.card_id, card_name: snap.name, section: "main", quantity: Math.min(200, (existing?.quantity ?? 0) + 1) }, { onConflict: "deck_id,card_id,section" }); if (e) throw e; await refresh(); })} onQuantityChange={(request, quantity) => withBusy(async () => { if (!supabase || quantity < 1 || quantity > 200) return; const { error: e } = await supabase.from("deck_requests").update({ quantity }).eq("id", request.id); if (e) throw e; await refresh(); })} cardSearch={cardSearch} setCardSearch={setCardSearch} results={cardResults} cardSearchLoading={cardSearchLoading} searchTarget={requestSearchDeck} setSearchTarget={setRequestSearchDeck} onArchive={() => void withBusy(async () => { if (!supabase) return; const { error: e } = await supabase.from("decks").update({ status: "archived" }).eq("id", deck.id); if (e) throw e; await refresh(); })} />)}
                 {decks.some((d) => d.status === "archived") && <div className="archived-note">{decks.filter((d) => d.status === "archived").length} archived deck(s) are retained in pool history.</div>}
                 <AllocationPanel poolId={pool.id} decks={activeDecks} requests={requests} copies={copies.filter((c) => !c.deck_id)} onAllocate={(deckId, copyId) => withBusy(async () => { await rpc("allocate_copy", { p_copy_id: copyId, p_deck_id: deckId }); await refresh(); })} allocation={allocation} setAllocation={setAllocation} />
               </section>}
@@ -365,9 +394,9 @@ function CopyCard({ copy, owner, holder, deck, members, decks, currentUserId, on
   </article>;
 }
 
-function DeckPanel({ deck, requests, copies, onRequest, onQuantityChange, cardSearch, setCardSearch, results, cardSearchLoading, searchTarget, setSearchTarget, onArchive }: { deck: Deck; requests: RequestRow[]; copies: CopyRow[]; onRequest: (card: RiftCard) => Promise<void>; onQuantityChange: (request: RequestRow, quantity: number) => Promise<void>; cardSearch: string; setCardSearch: (value: string) => void; results: RiftCard[]; cardSearchLoading: boolean; searchTarget: string; setSearchTarget: (deckId: string) => void; onArchive: () => void }) {
+function DeckPanel({ deck, onOpen, requests, copies, onRequest, onQuantityChange, cardSearch, setCardSearch, results, cardSearchLoading, searchTarget, setSearchTarget, onArchive }: { deck: Deck; onOpen: () => void; requests: RequestRow[]; copies: CopyRow[]; onRequest: (card: RiftCard) => Promise<void>; onQuantityChange: (request: RequestRow, quantity: number) => Promise<void>; cardSearch: string; setCardSearch: (value: string) => void; results: RiftCard[]; cardSearchLoading: boolean; searchTarget: string; setSearchTarget: (deckId: string) => void; onArchive: () => void }) {
   const deckCopies = copies.filter((copy) => copy.deck_id === deck.id);
-  return <div className="panel deck-panel"><div className="deck-heading"><div><span className="eyebrow">ACTIVE DECK</span><h2>{deck.name}</h2><span>{groupRequests(requests).length} requested card types · {deckCopies.length} copies allocated</span></div><button className="text-action muted-action" onClick={onArchive}>Archive deck</button></div>
+  return <div className="panel deck-panel"><div className="deck-heading"><div><span className="eyebrow">ACTIVE DECK</span><h2>{deck.name}<span className={`status-badge deck-valid-pill ${deck.is_valid ? "ok" : "warn"}`}>{deck.is_valid ? "Valid" : "Draft · invalid"}</span>{deck.share_token && <span className="status-badge ok deck-valid-pill">Shared</span>}</h2><span>{groupRequests(requests).length} requested card types · {deckCopies.length} copies allocated</span></div><div className="heading-actions"><button className="button primary" onClick={onOpen}><LayoutDashboard size={15} />Open builder</button><button className="text-action muted-action" onClick={onArchive}>Archive deck</button></div></div>
     <div className="deck-search"><label className="search-box"><Search size={16} /><input value={cardSearch} onFocus={() => setSearchTarget(deck.id)} onChange={(e) => { setSearchTarget(deck.id); setCardSearch(e.target.value); }} placeholder="Find a card to request…" /></label>{searchTarget === deck.id && results.slice(0, 5).map((card) => <button key={card.id} className="deck-result" onClick={() => { void onRequest(card); setCardSearch(""); }}>{card.name}<span>{card.set?.set_id}</span><Plus size={14} /></button>)}{searchTarget === deck.id && cardSearch.length >= 2 && results.length === 0 && <div className="deck-search-state">{cardSearchLoading ? "Searching Riftcodex…" : "No card results. Check the Riftcodex proxy setup if this persists."}</div>}</div>
     {groupRequests(requests).length === 0 ? <p className="muted empty-inline">No requests yet. Search a card above or open the deck builder.</p> : <div className="request-list">{groupRequests(requests).map((group) => <RequestLine key={group.card_id} group={group} deckId={deck.id} copies={copies} onQuantityChange={onQuantityChange} />)}</div>}
   </div>;
