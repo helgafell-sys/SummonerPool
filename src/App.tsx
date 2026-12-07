@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, Route, Routes, useNavigate } from "react-router-dom";
 import { ArrowRightLeft, Boxes, Check, ChevronDown, CircleAlert, Clock3, Copy, LayoutDashboard, LogOut, Plus, Search, Settings, Shield, Users, X } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import { hasSupabaseConfig, supabase } from "./lib/supabase";
 import { searchCards, toCardSnapshot, type RiftCard } from "./lib/cards";
+import { AuthFrame, ForgotPasswordPage, GoogleButton, Notice, ResetPasswordPage } from "./components/auth/AuthPages";
+import { passwordProblems, PASSWORD_MIN_LENGTH } from "./lib/passwordPolicy";
 
 type Pool = { id: string; name: string; role: "admin" | "member" };
 type Member = { user_id: string; role: string; display_name: string; email: string };
@@ -22,6 +24,16 @@ function message(error: unknown) {
 }
 
 export default function App() {
+  if (!hasSupabaseConfig) return <ConfigScreen />;
+  return <Routes>
+    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+    <Route path="/reset-password" element={<ResetPasswordPage />} />
+    <Route path="*" element={<PoolApp />} />
+  </Routes>;
+}
+
+function PoolApp() {
+  const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [error, setError] = useState("");
@@ -62,13 +74,16 @@ export default function App() {
       setSession(data.session);
       setAuthReady(true);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data } = supabase.auth.onAuthStateChange((event, next) => {
+      // Recovery links that go through Supabase's verify endpoint (PKCE) land
+      // on the app root with a recovery session; send them to the reset form.
+      if (event === "PASSWORD_RECOVERY") navigate("/reset-password");
       setSession(next);
       setPools([]);
       setPool(null);
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [navigate]);
 
   const loadPools = useCallback(async () => {
     if (!supabase || !session) return;
@@ -159,7 +174,6 @@ export default function App() {
   const activeDecks = decks.filter((deck) => deck.status === "active");
   const currentUserId = session?.user.id ?? "";
 
-  if (!hasSupabaseConfig) return <ConfigScreen />;
   if (!authReady) return <div className="center-state"><span className="spinner" />Checking your session…</div>;
   if (!session) return <AuthScreen error={error} setError={setError} />;
 
@@ -279,10 +293,15 @@ function AuthScreen({ error, setError }: { error: string; setError: (s: string) 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!supabase) return;
-    setError(""); setNotice(""); setLoading(true);
+    setError(""); setNotice("");
+    if (mode === "signup") {
+      const problems = passwordProblems(password);
+      if (problems.length) { setError(problems.join(" ")); return; }
+    }
+    setLoading(true);
     try {
       if (mode === "signup") {
-        const { error: e } = await supabase.auth.signUp({ email, password, options: { data: { display_name: name }, emailRedirectTo: window.location.href } });
+        const { error: e } = await supabase.auth.signUp({ email, password, options: { data: { display_name: name }, emailRedirectTo: `${window.location.origin}${window.location.pathname}` } });
         if (e) throw e;
         setNotice("Check your email to confirm the account, then sign in.");
       } else {
@@ -291,7 +310,13 @@ function AuthScreen({ error, setError }: { error: string; setError: (s: string) 
       }
     } catch (e) { setError(message(e)); } finally { setLoading(false); }
   };
-  return <div className="auth-layout"><div className="auth-art"><div className="art-orb orb-one" /><div className="art-orb orb-two" /><span className="eyebrow">THE CARD POOL, IN SYNC</span><h1>Every card has<br /><em>a place.</em></h1><p>Know what you own, where it is, and which deck needs it — together.</p><div className="auth-art-bottom"><span>SHARED COLLECTION MANAGEMENT</span><span>01 / 01</span></div></div><div className="auth-form-wrap"><div className="auth-card"><Link to="/" className="brand"><span className="brand-mark">R</span><span>RIFTBOUND<span className="brand-sub">SHARED POOL</span></span></Link><span className="eyebrow auth-eyebrow">{mode === "signin" ? "WELCOME BACK" : "START A SHARED POOL"}</span><h2>{mode === "signin" ? "Sign in to your pool" : "Create your account"}</h2><p className="muted">Your collection stays shared across all your devices.</p>{error && <div className="alert error"><CircleAlert size={17} />{error}</div>}{notice && <div className="alert success"><Check size={17} />{notice}</div>}<form onSubmit={(e) => void submit(e)}>{mode === "signup" && <label>Your name<input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>}<label>Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label><label>Password<input required type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "signin" ? "current-password" : "new-password"} /></label><button className="button primary full" disabled={loading}>{loading ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}<ArrowRightLeft size={16} /></button></form><div className="auth-switch">{mode === "signin" ? "New to the pool?" : "Already have an account?"}<button onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); }}>{mode === "signin" ? "Create account" : "Sign in"}</button></div></div></div></div>;
+  return <AuthFrame eyebrow={mode === "signin" ? "WELCOME BACK" : "START A SHARED POOL"} title={mode === "signin" ? "Sign in to your pool" : "Create your account"} subtitle="Your collection stays shared across all your devices.">
+    <Notice error={error} notice={notice} />
+    <GoogleButton label={mode === "signin" ? "Sign in with Google" : "Sign up with Google"} onError={setError} />
+    <div className="divider"><span>OR WITH EMAIL</span></div>
+    <form onSubmit={(e) => void submit(e)}>{mode === "signup" && <label>Your name<input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>}<label>Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label><label>Password<input required type="password" minLength={mode === "signup" ? PASSWORD_MIN_LENGTH : undefined} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "signin" ? "current-password" : "new-password"} /></label>{mode === "signin" && <div className="auth-links"><Link to="/forgot-password">Forgot your password?</Link></div>}<button className="button primary full" disabled={loading}>{loading ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}<ArrowRightLeft size={16} /></button></form>
+    <div className="auth-switch">{mode === "signin" ? "New to the pool?" : "Already have an account?"}<button onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); }}>{mode === "signin" ? "Create account" : "Sign in"}</button></div>
+  </AuthFrame>;
 }
 
 function EmptyPools({ pools, newPoolName, setNewPoolName, onCreate, onJoin, inviteId, setInviteId }: { pools: Pool[]; newPoolName: string; setNewPoolName: (s: string) => void; onCreate: () => void; onJoin: () => void; inviteId: string; setInviteId: (s: string) => void }) {
