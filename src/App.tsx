@@ -17,7 +17,7 @@ type CopyRow = {
   owner_id: string; holder_id: string; deck_id: string | null;
 };
 type Deck = { id: string; name: string; status: "active" | "archived" };
-type RequestRow = { id: string; deck_id: string; card_id: string; card_name: string; quantity: number };
+type RequestRow = { id: string; deck_id: string; card_id: string; card_name: string; quantity: number; section: string };
 type Loan = { id: string; copy_id: string; status: string; from_holder: string; to_holder: string; return_from: string | null; return_to: string | null; card_name?: string };
 type Audit = { id: string; event_type: string; created_at: string; copy_id: string; details: Record<string, string> };
 
@@ -109,7 +109,7 @@ function PoolApp() {
       supabase.from("pool_members").select("user_id,role,profiles(display_name,email)").eq("pool_id", pool.id),
       supabase.from("copies").select("*").eq("pool_id", pool.id).order("created_at", { ascending: false }),
       supabase.from("decks").select("id,name,status").eq("pool_id", pool.id).order("created_at", { ascending: false }),
-      supabase.from("deck_requests").select("id,deck_id,card_id,card_name,quantity").eq("pool_id", pool.id),
+      supabase.from("deck_requests").select("id,deck_id,card_id,card_name,quantity,section").eq("pool_id", pool.id),
       supabase.from("loan_requests").select("id,copy_id,status,from_holder,to_holder,return_from,return_to,copies(card_name)").eq("pool_id", pool.id).order("created_at", { ascending: false }),
       supabase.from("audit_log").select("id,event_type,created_at,copy_id,details").eq("pool_id", pool.id).order("created_at", { ascending: false }).limit(100),
     ]);
@@ -273,7 +273,7 @@ function PoolApp() {
               {tab === "decks" && <section>
                 <PageHeader kicker="DECK WORKSPACE" title="Plan with the pool" text="Requests describe what a deck needs; allocations reserve specific physical copies. No format rules are assumed." />
                 <div className="panel new-deck-row"><input value={newDeckName} onChange={(e) => setNewDeckName(e.target.value)} placeholder="Name your deck" /><button className="button primary" disabled={!newDeckName.trim() || busy} onClick={() => void withBusy(async () => { await rpc("create_deck", { p_pool_id: pool.id, p_name: newDeckName.trim() }); setNewDeckName(""); await refresh(); })}><Plus size={16} /> Create deck</button></div>
-                {activeDecks.map((deck) => <DeckPanel key={deck.id} deck={deck} requests={requests.filter((r) => r.deck_id === deck.id)} copies={copies} onRequest={(card) => withBusy(async () => { if (!supabase) return; const snap = toCardSnapshot(card); const existing = requests.find((r) => r.deck_id === deck.id && r.card_id === snap.card_id); const { error: e } = await supabase.from("deck_requests").upsert({ pool_id: pool.id, deck_id: deck.id, card_id: snap.card_id, card_name: snap.name, quantity: Math.min(200, (existing?.quantity ?? 0) + 1) }, { onConflict: "deck_id,card_id" }); if (e) throw e; await refresh(); })} onQuantityChange={(request, quantity) => withBusy(async () => { if (!supabase || quantity < 1 || quantity > 200) return; const { error: e } = await supabase.from("deck_requests").update({ quantity }).eq("id", request.id); if (e) throw e; await refresh(); })} cardSearch={cardSearch} setCardSearch={setCardSearch} results={cardResults} cardSearchLoading={cardSearchLoading} searchTarget={requestSearchDeck} setSearchTarget={setRequestSearchDeck} onArchive={() => void withBusy(async () => { if (!supabase) return; const { error: e } = await supabase.from("decks").update({ status: "archived" }).eq("id", deck.id); if (e) throw e; await refresh(); })} />)}
+                {activeDecks.map((deck) => <DeckPanel key={deck.id} deck={deck} requests={requests.filter((r) => r.deck_id === deck.id)} copies={copies} onRequest={(card) => withBusy(async () => { if (!supabase) return; const snap = toCardSnapshot(card); const existing = requests.find((r) => r.deck_id === deck.id && r.card_id === snap.card_id && r.section === "main"); const { error: e } = await supabase.from("deck_requests").upsert({ pool_id: pool.id, deck_id: deck.id, card_id: snap.card_id, card_name: snap.name, section: "main", quantity: Math.min(200, (existing?.quantity ?? 0) + 1) }, { onConflict: "deck_id,card_id,section" }); if (e) throw e; await refresh(); })} onQuantityChange={(request, quantity) => withBusy(async () => { if (!supabase || quantity < 1 || quantity > 200) return; const { error: e } = await supabase.from("deck_requests").update({ quantity }).eq("id", request.id); if (e) throw e; await refresh(); })} cardSearch={cardSearch} setCardSearch={setCardSearch} results={cardResults} cardSearchLoading={cardSearchLoading} searchTarget={requestSearchDeck} setSearchTarget={setRequestSearchDeck} onArchive={() => void withBusy(async () => { if (!supabase) return; const { error: e } = await supabase.from("decks").update({ status: "archived" }).eq("id", deck.id); if (e) throw e; await refresh(); })} />)}
                 {decks.some((d) => d.status === "archived") && <div className="archived-note">{decks.filter((d) => d.status === "archived").length} archived deck(s) are retained in pool history.</div>}
                 <AllocationPanel poolId={pool.id} decks={activeDecks} requests={requests} copies={copies.filter((c) => !c.deck_id)} onAllocate={(deckId, copyId) => withBusy(async () => { await rpc("allocate_copy", { p_copy_id: copyId, p_deck_id: deckId }); await refresh(); })} allocation={allocation} setAllocation={setAllocation} />
               </section>}
@@ -367,32 +367,49 @@ function CopyCard({ copy, owner, holder, deck, members, decks, currentUserId, on
 
 function DeckPanel({ deck, requests, copies, onRequest, onQuantityChange, cardSearch, setCardSearch, results, cardSearchLoading, searchTarget, setSearchTarget, onArchive }: { deck: Deck; requests: RequestRow[]; copies: CopyRow[]; onRequest: (card: RiftCard) => Promise<void>; onQuantityChange: (request: RequestRow, quantity: number) => Promise<void>; cardSearch: string; setCardSearch: (value: string) => void; results: RiftCard[]; cardSearchLoading: boolean; searchTarget: string; setSearchTarget: (deckId: string) => void; onArchive: () => void }) {
   const deckCopies = copies.filter((copy) => copy.deck_id === deck.id);
-  return <div className="panel deck-panel"><div className="deck-heading"><div><span className="eyebrow">ACTIVE DECK</span><h2>{deck.name}</h2><span>{requests.length} requested card types · {deckCopies.length} copies allocated</span></div><button className="text-action muted-action" onClick={onArchive}>Archive deck</button></div>
+  return <div className="panel deck-panel"><div className="deck-heading"><div><span className="eyebrow">ACTIVE DECK</span><h2>{deck.name}</h2><span>{groupRequests(requests).length} requested card types · {deckCopies.length} copies allocated</span></div><button className="text-action muted-action" onClick={onArchive}>Archive deck</button></div>
     <div className="deck-search"><label className="search-box"><Search size={16} /><input value={cardSearch} onFocus={() => setSearchTarget(deck.id)} onChange={(e) => { setSearchTarget(deck.id); setCardSearch(e.target.value); }} placeholder="Find a card to request…" /></label>{searchTarget === deck.id && results.slice(0, 5).map((card) => <button key={card.id} className="deck-result" onClick={() => { void onRequest(card); setCardSearch(""); }}>{card.name}<span>{card.set?.set_id}</span><Plus size={14} /></button>)}{searchTarget === deck.id && cardSearch.length >= 2 && results.length === 0 && <div className="deck-search-state">{cardSearchLoading ? "Searching Riftcodex…" : "No card results. Check the Riftcodex proxy setup if this persists."}</div>}</div>
-    {requests.length === 0 ? <p className="muted empty-inline">No requests yet. Search a card above to add a requested quantity.</p> : <div className="request-list">{requests.map((request) => <RequestLine key={request.id} request={request} deckId={deck.id} copies={copies} onQuantityChange={onQuantityChange} />)}</div>}
+    {groupRequests(requests).length === 0 ? <p className="muted empty-inline">No requests yet. Search a card above or open the deck builder.</p> : <div className="request-list">{groupRequests(requests).map((group) => <RequestLine key={group.card_id} group={group} deckId={deck.id} copies={copies} onQuantityChange={onQuantityChange} />)}</div>}
   </div>;
 }
 
-function RequestLine({ request, deckId, copies, onQuantityChange }: { request: RequestRow; deckId: string; copies: CopyRow[]; onQuantityChange: (request: RequestRow, quantity: number) => Promise<void> }) {
-  const [draft, setDraft] = useState(String(request.quantity));
-  useEffect(() => setDraft(String(request.quantity)), [request.quantity]);
-  const assigned = copies.filter((copy) => copy.deck_id === deckId && copy.card_id === request.card_id).length;
-  const available = copies.filter((copy) => !copy.deck_id && copy.card_id === request.card_id).length;
+type RequestGroup = { card_id: string; card_name: string; quantity: number; rows: RequestRow[] };
+
+/** Physical copies are needed for every section except the Maybeboard. */
+function groupRequests(requests: RequestRow[]): RequestGroup[] {
+  const groups = new Map<string, RequestGroup>();
+  for (const request of requests) {
+    if (request.section === "maybe") continue;
+    const group = groups.get(request.card_id) ?? { card_id: request.card_id, card_name: request.card_name, quantity: 0, rows: [] };
+    group.quantity += request.quantity;
+    group.rows.push(request);
+    groups.set(request.card_id, group);
+  }
+  return [...groups.values()].sort((a, b) => a.card_name.localeCompare(b.card_name));
+}
+
+function RequestLine({ group, deckId, copies, onQuantityChange }: { group: RequestGroup; deckId: string; copies: CopyRow[]; onQuantityChange: (request: RequestRow, quantity: number) => Promise<void> }) {
+  const [draft, setDraft] = useState(String(group.quantity));
+  useEffect(() => setDraft(String(group.quantity)), [group.quantity]);
+  const assigned = copies.filter((copy) => copy.deck_id === deckId && copy.card_id === group.card_id).length;
+  const available = copies.filter((copy) => !copy.deck_id && copy.card_id === group.card_id).length;
+  const single = group.rows.length === 1 ? group.rows[0] : null;
   const saveQuantity = () => {
     const quantity = Number(draft);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) {
-      setDraft(String(request.quantity));
-    } else if (quantity !== request.quantity) {
-      void onQuantityChange(request, quantity);
+    if (!single || !Number.isInteger(quantity) || quantity < 1 || quantity > 200) {
+      setDraft(String(group.quantity));
+    } else if (quantity !== single.quantity) {
+      void onQuantityChange(single, quantity);
     }
   };
-  return <div className="request-row"><div><strong>{request.card_name}</strong><span>{available} available in pool</span></div><span className="quantity-summary">{assigned} / {request.quantity}<small>allocated / requested</small></span><label className="request-qty">Need<input type="number" min="1" max="200" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={saveQuantity} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} /></label><span className={available >= request.quantity - assigned ? "availability ok" : "availability missing"}>{Math.max(0, request.quantity - assigned - available)} missing</span></div>;
+  const sections = group.rows.map((row) => `${row.quantity} ${row.section === "main" ? "main" : row.section}`).join(" + ");
+  return <div className="request-row"><div><strong>{group.card_name}</strong><span>{available} available in pool{group.rows.length > 1 ? ` · ${sections}` : single && single.section !== "main" ? ` · ${single.section}` : ""}</span></div><span className="quantity-summary">{assigned} / {group.quantity}<small>allocated / requested</small></span><label className="request-qty">Need<input type="number" min="1" max="200" value={draft} disabled={!single} title={single ? undefined : "Edit per-section quantities in the deck builder"} onChange={(e) => setDraft(e.target.value)} onBlur={saveQuantity} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} /></label><span className={available >= group.quantity - assigned ? "availability ok" : "availability missing"}>{Math.max(0, group.quantity - assigned - available)} missing</span></div>;
 }
 
 function AllocationPanel({ poolId, decks, requests, copies, onAllocate, allocation, setAllocation }: { poolId: string; decks: Deck[]; requests: RequestRow[]; copies: CopyRow[]; onAllocate: (deck: string, copy: string) => Promise<void>; allocation: { deck: string; card: string; copy: string }; setAllocation: (value: { deck: string; card: string; copy: string }) => void }) {
-  const eligibleRequests = requests.filter((request) => request.deck_id === allocation.deck);
+  const eligibleRequests = groupRequests(requests.filter((request) => request.deck_id === allocation.deck));
   const eligibleCopies = copies.filter((copy) => copy.pool_id === poolId && copy.card_id === allocation.card);
-  return <div className="panel allocate-panel"><div><span className="eyebrow">SPECIFIC-COPY ALLOCATION</span><h2>Reserve a physical copy</h2><p>Allocation is atomic: competing reservations cannot claim the same copy or exceed the requested quantity.</p></div><div className="allocation-controls"><select value={allocation.deck} onChange={(e) => setAllocation({ deck: e.target.value, card: "", copy: "" })}><option value="">Select deck</option>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select><select value={allocation.card} disabled={!allocation.deck} onChange={(e) => setAllocation({ ...allocation, card: e.target.value, copy: "" })}><option value="">Select requested card</option>{eligibleRequests.map((r) => <option key={r.id} value={r.card_id}>{r.card_name}</option>)}</select><select value={allocation.copy} disabled={!allocation.card} onChange={(e) => setAllocation({ ...allocation, copy: e.target.value })}><option value="">Select available copy</option>{eligibleCopies.map((c) => <option key={c.id} value={c.id}>{c.card_name} · {c.set_id} · owned by {c.owner_id.slice(0, 8)}</option>)}</select><button className="button primary" disabled={!allocation.deck || !allocation.copy} onClick={() => { void onAllocate(allocation.deck, allocation.copy); setAllocation({ deck: "", card: "", copy: "" }); }}>Allocate copy <ArrowRightLeft size={15} /></button></div></div>;
+  return <div className="panel allocate-panel"><div><span className="eyebrow">SPECIFIC-COPY ALLOCATION</span><h2>Reserve a physical copy</h2><p>Allocation is atomic: competing reservations cannot claim the same copy or exceed the requested quantity.</p></div><div className="allocation-controls"><select value={allocation.deck} onChange={(e) => setAllocation({ deck: e.target.value, card: "", copy: "" })}><option value="">Select deck</option>{decks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select><select value={allocation.card} disabled={!allocation.deck} onChange={(e) => setAllocation({ ...allocation, card: e.target.value, copy: "" })}><option value="">Select requested card</option>{eligibleRequests.map((r) => <option key={r.card_id} value={r.card_id}>{r.card_name}</option>)}</select><select value={allocation.copy} disabled={!allocation.card} onChange={(e) => setAllocation({ ...allocation, copy: e.target.value })}><option value="">Select available copy</option>{eligibleCopies.map((c) => <option key={c.id} value={c.id}>{c.card_name} · {c.set_id} · owned by {c.owner_id.slice(0, 8)}</option>)}</select><button className="button primary" disabled={!allocation.deck || !allocation.copy} onClick={() => { void onAllocate(allocation.deck, allocation.copy); setAllocation({ deck: "", card: "", copy: "" }); }}>Allocate copy <ArrowRightLeft size={15} /></button></div></div>;
 }
 
 function Status({ value }: { value: string }) {
